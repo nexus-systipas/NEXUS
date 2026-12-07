@@ -24618,16 +24618,6 @@
 
                 // Badge adaptativo: 'PRIORIZAR' para solicitudes urgentes, 'NUEVA' para pendientes normales, o el estatus
                 var solicitudLower = (s.Solicitud || '').toLowerCase();
-                var esPrioritaria = solicitudLower.includes('obituario') || 
-                                   solicitudLower.includes('efeméride') || 
-                                   solicitudLower.includes('efemeride') ||
-                                   solicitudLower.includes('certificado') ||
-                                   solicitudLower.includes('copy') ||
-                                   solicitudLower.includes('rrss') ||
-                                   solicitudLower.includes('corrección') ||
-                                   solicitudLower.includes('correccion') ||
-                                   solicitudLower.includes('nota de prensa') ||
-                                   solicitudLower.includes('otros');
                 
                 // Contar solo archivos adjuntos del diseñador (ArteFinal), no los del formulario (ArchivosDrive)
                 // ('N/A' es el valor vacío con el que se crea la solicitud: no cuenta como archivo)
@@ -24669,7 +24659,7 @@
                 }
 
                 var badgeText = '';
-                var badgeClass = esPrioritaria ? 'badge-prioridad' : '';
+                var badgeClass = '';
                 if (enCorreccion) {
                     badgeText = esUsuarioNormal
                         ? '<i class="fas fa-hourglass-half"></i> CORRECCIÓN EN PROCESO'
@@ -24694,8 +24684,6 @@
                     badgeClass = 'badge-arte-solicitada';
                 } else if (archivosAdjuntos > 0 && !esUsuarioNormal) {
                     badgeText = archivosAdjuntos === 1 ? 'ARTE ADJUNTO (1)' : 'ARTES ADJUNTOS (' + archivosAdjuntos + ')';
-                } else if (esPrioritaria) {
-                    badgeText = 'PRIORIZAR';
                 } else {
                     badgeText = 'NUEVA';
                 }
@@ -24723,6 +24711,7 @@
 
                 html += 
                     '<div class="solicitud-card-mockup ' + themeClass + '"' + cardAttrs + '>' +
+                        (esUsuarioNormal ? '' : nexusPrioridadChipHtml(s.Prioridad)) +
                         '<div class="card-top-circles' + (postItHtml ? ' circles-4' : '') + '">' +
                             '<div class="card-circle ' + statusCircleClass + '" title="Estatus: ' + estatus + '">' + shortStatus + '</div>' +
                             designerHtml +
@@ -25119,6 +25108,11 @@
 
             if (requestData.FechaIWorkflow && requestData.FechaIWorkflow !== 'N/A' && String(requestData.FechaIWorkflow).trim() !== '') {
                 campos.push(['fa-play-circle', 'Inicio Workflow', requestData.FechaIWorkflow + (requestData.AdminIWorkflow ? ' (' + requestData.AdminIWorkflow + ')' : '')]);
+            }
+
+            if (requestData.FechaIWorkflow && requestData.FechaIWorkflow !== 'N/A' && String(requestData.FechaIWorkflow).trim() !== '') {
+                const _pr = NEXUS_PRIORIDADES.find(function (x) { return x.v === nexusNormalizarPrioridad(requestData.Prioridad); });
+                if (_pr) campos.push(['fa-flag', 'Prioridad', _pr.t]);
             }
 
             if (requestData.FechaTomada && requestData.FechaTomada !== 'N/A' && String(requestData.FechaTomada).trim() !== '') {
@@ -25817,6 +25811,97 @@
             }
         }
 
+        // ---- Prioridad de la solicitud (la fija el admin en la revisión del workflow; por defecto MEDIA) ----
+        const NEXUS_PRIORIDADES = [
+            { v: 'BAJA',   t: 'Baja',   c: '#0ea5e9', i: 'fa-arrow-down' },
+            { v: 'MEDIA',  t: 'Media',  c: '#10b981', i: 'fa-minus' },
+            { v: 'ALTA',   t: 'Alta',   c: '#f59e0b', i: 'fa-arrow-up' },
+            { v: 'MÁXIMA', t: 'Máxima', c: '#e63946', i: 'fa-fire' }
+        ];
+
+        function nexusNormalizarPrioridad(v) {
+            const k = String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+            if (k === 'BAJA') return 'BAJA';
+            if (k === 'ALTA') return 'ALTA';
+            if (k === 'MAXIMA') return 'MÁXIMA';
+            return 'MEDIA';
+        }
+        window.nexusNormalizarPrioridad = nexusNormalizarPrioridad;
+
+        // Chip de prioridad para la tarjeta (el personal lo ve siempre; el solicitante no)
+        function nexusPrioridadChipHtml(valor) {
+            const v = nexusNormalizarPrioridad(valor);
+            const p = NEXUS_PRIORIDADES.find(function (x) { return x.v === v; });
+            if (!p) return '';
+            return '<div class="card-prio-chip' + (v === 'MÁXIMA' ? ' prio-maxima' : '') + '" style="--pc:' + p.c + ';"><i class="fas ' + p.i + '"></i> Prioridad: ' + p.t + '</div>';
+        }
+        window.nexusPrioridadChipHtml = nexusPrioridadChipHtml;
+
+        function nexusPrioridadSelectorHtml(actual) {
+            const sel = nexusNormalizarPrioridad(actual);
+            const botones = NEXUS_PRIORIDADES.map(function (p) {
+                return `<button type="button" class="nx-prio-btn${p.v === sel ? ' active' : ''}" data-prio="${p.v}" style="--pc:${p.c};" onclick="nexusWorkflowSetPrioridad('${p.v}')"><i class="fas ${p.i}"></i> ${p.t}</button>`;
+            }).join('');
+            return `<div class="nx-prio-box" id="nexusPrioridadBox">
+                <div class="nx-prio-label"><i class="fas fa-flag"></i> Prioridad de la solicitud</div>
+                <div class="nx-prio-opts">${botones}</div>
+                <div class="nx-prio-hint">Por defecto es Media. Se guarda al elegirla.</div>
+            </div>`;
+        }
+
+        function nexusPintarSelectorPrioridad(valor) {
+            document.querySelectorAll('#nexusPrioridadBox .nx-prio-btn').forEach(function (b) {
+                b.classList.toggle('active', b.getAttribute('data-prio') === valor);
+            });
+        }
+
+        async function nexusWorkflowSetPrioridad(valor) {
+            if (!nexusEsAdmin()) {
+                showToast({ type: 'error', title: 'Sin permiso', message: 'Solo los administradores pueden establecer la prioridad.' });
+                return;
+            }
+            const id = nexusSelectedRequestId;
+            if (!id) return;
+            const base = nexusRegistroVivoActual(id);
+            if (!base) return;
+            const nueva = nexusNormalizarPrioridad(valor);
+            const anterior = nexusNormalizarPrioridad(base.Prioridad);
+            if (nueva === anterior) return;
+
+            const aplicar = function (v) {
+                base.Prioridad = v;
+                if (nexusSelectedRequestData && nexusSelectedRequestData.id === id) nexusSelectedRequestData.Prioridad = v;
+                nexusPintarSelectorPrioridad(v);
+            };
+            aplicar(nueva); // respuesta inmediata en pantalla
+
+            try {
+                // 1. Realtime Database
+                if (window.dbRT && window.fbRT) {
+                    const rutaU = base.Unidad ? nexusSanitizarClaveRTDB(base.Unidad) : 'GENERAL';
+                    await window.fbRT.update(window.fbRT.ref(window.dbRT, 'solicitudes_vivas/' + rutaU + '/' + id), { Prioridad: nueva });
+                }
+                // 2. Google Sheets (NEXUS_Code.gs)
+                if (typeof NEXUS_SCRIPT_URL !== 'undefined' && NEXUS_SCRIPT_URL) {
+                    nexusFetchJSON(NEXUS_SCRIPT_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({ action: 'establecerPrioridad', id: id, prioridad: nueva })
+                    }, 20000, 1).catch(function (err) {
+                        console.error('[SHEET] Error al enviar la Prioridad a Apps Script:', err);
+                    });
+                }
+                if (nexusSelectedRequestId === id && typeof nexusUpdatePanelContent === 'function') {
+                    nexusUpdatePanelContent(id, base);
+                }
+            } catch (err) {
+                console.error('[NEXUS] Error al guardar la prioridad:', err);
+                aplicar(anterior); // si RTDB falla, se devuelve el valor anterior
+                showToast({ type: 'error', title: 'No se guardó la prioridad', message: (err && err.message) || String(err) });
+            }
+        }
+        window.nexusWorkflowSetPrioridad = nexusWorkflowSetPrioridad;
+
         function nexusAbrirModalRevisionWorkflow() {
             if (!nexusSelectedRequestId || !nexusSelectedRequestData) return;
             const data = nexusSelectedRequestData;
@@ -25829,7 +25914,7 @@
             if (headerIcon) headerIcon.textContent = tema.icon;
             if (headerTitle) headerTitle.textContent = `${nexusSelectedRequestId} · ${data.Solicitud || 'Solicitud'}`;
 
-            let bodyHtml = '';
+            let bodyHtml = nexusPrioridadSelectorHtml(data.Prioridad);
             nexusExtractCamposSolicitud(data).forEach(([label, value], i) => {
                 bodyHtml += nexusExtractCampo(label, value, tema.accent, i);
             });
@@ -30080,6 +30165,18 @@
             from { opacity: 0; transform: translateY(6px); }
             to { opacity: 1; transform: translateY(0); }
         }
+        /* Indicador de prioridad en la tarjeta (solo personal) */
+        .card-prio-chip { --pc: #10b981; display: inline-flex; align-items: center; gap: 5px; padding: 4px 14px; border-radius: 20px; margin-bottom: 12px; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.8px; text-transform: uppercase; color: #fff; background: var(--pc); border: 1px solid rgba(255, 255, 255, 0.55); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+        .card-prio-chip.prio-maxima { animation: priorityPulse 1.5s infinite; }
+        /* Selector de prioridad en la revisión del workflow */
+        .nx-prio-box { margin: 0 0 16px 0; padding: 12px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; }
+        .nx-prio-label { font-size: 0.74rem; font-weight: 800; letter-spacing: 1px; color: #64748b; text-transform: uppercase; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+        .nx-prio-opts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+        .nx-prio-btn { --pc: #64748b; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 6px; border-radius: 10px; border: 2px solid var(--pc); background: #fff; color: var(--pc); font-weight: 700; font-size: 0.86rem; cursor: pointer; transition: all 0.15s ease; font-family: inherit; }
+        .nx-prio-btn:hover { background: color-mix(in srgb, var(--pc) 12%, #fff); }
+        .nx-prio-btn.active { background: var(--pc); color: #fff; box-shadow: 0 4px 12px color-mix(in srgb, var(--pc) 45%, transparent); }
+        .nx-prio-hint { font-size: 0.76rem; color: #94a3b8; margin-top: 8px; }
+        @media (max-width: 480px) { .nx-prio-opts { grid-template-columns: repeat(2, 1fr); } }
         .nexus-extract-observaciones {
             margin-top: 4px;
             padding: 14px;
