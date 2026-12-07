@@ -23726,28 +23726,89 @@
             return 'theme-general';
         }
 
-        function nexusObtenerEmojiResponsable(responsable) {
+        // ---- Prioridad de la solicitud (la fija el admin en la revisión del workflow; por defecto MEDIA) ----
+        const NEXUS_PRIORIDADES = [
+            { v: 'BAJA',   t: 'Baja',   c: '#0ea5e9', i: 'fa-arrow-down' },
+            { v: 'MEDIA',  t: 'Media',  c: '#10b981', i: 'fa-minus' },
+            { v: 'ALTA',   t: 'Alta',   c: '#f59e0b', i: 'fa-arrow-up' },
+            { v: 'MÁXIMA', t: 'Máxima', c: '#e63946', i: 'fa-fire' }
+        ];
+
+        function nexusNormalizarPrioridad(v) {
+            const k = String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+            if (k === 'BAJA') return 'BAJA';
+            if (k === 'ALTA') return 'ALTA';
+            if (k === 'MAXIMA') return 'MÁXIMA';
+            return 'MEDIA';
+        }
+        window.nexusNormalizarPrioridad = nexusNormalizarPrioridad;
+
+        // Chip de prioridad para la tarjeta (el personal lo ve siempre; el solicitante no)
+        function nexusPrioridadChipHtml(valor) {
+            const v = nexusNormalizarPrioridad(valor);
+            const p = NEXUS_PRIORIDADES.find(function (x) { return x.v === v; });
+            if (!p) return '';
+            return '<div class="card-prio-chip' + (v === 'MÁXIMA' ? ' prio-maxima' : '') + '" style="--pc:' + p.c + ';"><i class="fas ' + p.i + '"></i> Prioridad: ' + p.t + '</div>';
+        }
+        window.nexusPrioridadChipHtml = nexusPrioridadChipHtml;
+
+        // Busca al responsable en el documento de personal (solo el staff puede leerlo)
+        function nexusBuscarPersonalPorNombre(responsable) {
+            if (!responsable || !window._nexusPersonal) return null;
+            var dNorm = String(responsable).toLowerCase().trim();
+            for (var uid in window._nexusPersonal) {
+                var m = window._nexusPersonal[uid];
+                if (m && m.nombre) {
+                    var mNorm = m.nombre.toLowerCase().trim();
+                    if (mNorm === dNorm || dNorm.includes(mNorm.split(' ')[0]) || mNorm.includes(dNorm.split(' ')[0])) return m;
+                }
+            }
+            return null;
+        }
+
+        // rec (opcional): la solicitud. Los solicitantes no leen el personal; para ellos el icono sale de
+        // ResponsableIcono / ResponsableColor, que un admin deja guardados en la solicitud.
+        function nexusObtenerEmojiResponsable(responsable, rec) {
             if (!responsable || responsable === 'Sin Asignar') {
                 return { icon: '👤', bg: '#343a40' };
             }
-            if (window._nexusPersonal) {
-                var dNorm = responsable.toLowerCase().trim();
-                for (var uid in window._nexusPersonal) {
-                    var m = window._nexusPersonal[uid];
-                    if (m && m.nombre) {
-                        var mNorm = m.nombre.toLowerCase().trim();
-                        if (mNorm === dNorm || dNorm.includes(mNorm.split(' ')[0]) || mNorm.includes(dNorm.split(' ')[0])) {
-                            return { icon: m.icono || '🎨', bg: m.color || '#4a5568' };
-                        }
-                    }
-                }
+            var m = nexusBuscarPersonalPorNombre(responsable);
+            if (m) return { icon: m.icono || '🎨', bg: m.color || '#4a5568' };
+            if (rec && rec.ResponsableIcono) {
+                return { icon: rec.ResponsableIcono, bg: rec.ResponsableColor || '#4a5568' };
             }
-            var d = responsable.toLowerCase();
-            if (d.includes('bermina')) return { icon: '🦋', bg: '#fb8500' };
-            if (d.includes('jorsy'))   return { icon: '😎', bg: '#2908f1' };
-            if (d.includes('xamir'))   return { icon: '🐲', bg: '#572364' };
-            if (d.includes('ángel') || d.includes('angel')) return { icon: '👼', bg: '#9d0208' };
             return { icon: '👤', bg: '#4a5568' };
+        }
+
+        // Un admin deja en cada solicitud asignada el icono y color actuales del responsable, para que el
+        // solicitante (que no puede leer el personal) vea el mismo icono que ve el equipo.
+        var _nxSyncIcoFallo = false;
+        function nexusSincronizarIconosResponsable(list) {
+            try {
+                if (_nxSyncIcoFallo || !Array.isArray(list)) return;
+                if (typeof nexusEsAdmin !== 'function' || !nexusEsAdmin()) return;
+                if (!window.dbRT || !window.fbRT) return;
+                var up = {}, n = 0;
+                list.forEach(function (s) {
+                    if (!s || !s.id || !s.Responsable || s.Responsable === 'Sin Asignar') return;
+                    var m = nexusBuscarPersonalPorNombre(s.Responsable);
+                    if (!m) return;
+                    var ico = m.icono || '🎨', col = m.color || '#4a5568';
+                    if (s.ResponsableIcono === ico && s.ResponsableColor === col) return;
+                    var ruta = 'solicitudes_vivas/' + (s.Unidad ? nexusSanitizarClaveRTDB(s.Unidad) : 'GENERAL') + '/' + s.id + '/';
+                    up[ruta + 'ResponsableIcono'] = ico;
+                    up[ruta + 'ResponsableColor'] = col;
+                    n++;
+                });
+                if (!n) return;
+                window.fbRT.update(window.fbRT.ref(window.dbRT), up).catch(function (err) {
+                    _nxSyncIcoFallo = true; // si las reglas no lo permiten, no se reintenta en esta sesión
+                    console.warn('[NEXUS] No se pudo guardar el icono del responsable en las solicitudes:', err);
+                });
+            } catch (e) {
+                _nxSyncIcoFallo = true;
+                console.warn('[NEXUS] Sincronización de iconos:', e);
+            }
         }
 
         // Guarda la función de desuscripción activa (RTDB o Firestore) para poder
@@ -23949,6 +24010,7 @@
                 }
 
                 nexusOrdenarYRenderizar(list);
+                nexusSincronizarIconosResponsable(list);
                 nexusKpiProgramar();   // cualquier cambio en las solicitudes: refresca los KPI desde la hoja
             };
 
@@ -24593,7 +24655,7 @@
                 }
 
                 // Círculo del Responsable asignado (Diseñador, Periodista, Audiovisual o Protocolo)
-                var dData = nexusObtenerEmojiResponsable(s.Responsable);
+                var dData = nexusObtenerEmojiResponsable(s.Responsable, s);
                 var designerHtml = '<div class="card-circle" style="background:' + dData.bg + ';" title="Responsable: ' + (s.Responsable || 'Sin Asignar') + '">' + NXE.img(dData.icon) + '</div>';
 
                 // Círculo de Soporte - Basado en ArchivosDrive en lugar del campo Soportes
@@ -24711,7 +24773,7 @@
 
                 html += 
                     '<div class="solicitud-card-mockup ' + themeClass + '"' + cardAttrs + '>' +
-                        (esUsuarioNormal ? '' : nexusPrioridadChipHtml(s.Prioridad)) +
+                        ((esUsuarioNormal || typeof nexusPrioridadChipHtml !== 'function') ? '' : nexusPrioridadChipHtml(s.Prioridad)) +
                         '<div class="card-top-circles' + (postItHtml ? ' circles-4' : '') + '">' +
                             '<div class="card-circle ' + statusCircleClass + '" title="Estatus: ' + estatus + '">' + shortStatus + '</div>' +
                             designerHtml +
@@ -25389,11 +25451,6 @@
                 }
             }
 
-            if (lista.length === 0) {
-                lista = [
-                    { name: 'Jorsy Rengifo', color: '#2908f1', icon: '😎', rol: 'Admin Principal' }
-                ];
-            }
             return lista;
         }
 
@@ -25810,32 +25867,6 @@
                 window._nxWorkflowEnCurso = false;
             }
         }
-
-        // ---- Prioridad de la solicitud (la fija el admin en la revisión del workflow; por defecto MEDIA) ----
-        const NEXUS_PRIORIDADES = [
-            { v: 'BAJA',   t: 'Baja',   c: '#0ea5e9', i: 'fa-arrow-down' },
-            { v: 'MEDIA',  t: 'Media',  c: '#10b981', i: 'fa-minus' },
-            { v: 'ALTA',   t: 'Alta',   c: '#f59e0b', i: 'fa-arrow-up' },
-            { v: 'MÁXIMA', t: 'Máxima', c: '#e63946', i: 'fa-fire' }
-        ];
-
-        function nexusNormalizarPrioridad(v) {
-            const k = String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-            if (k === 'BAJA') return 'BAJA';
-            if (k === 'ALTA') return 'ALTA';
-            if (k === 'MAXIMA') return 'MÁXIMA';
-            return 'MEDIA';
-        }
-        window.nexusNormalizarPrioridad = nexusNormalizarPrioridad;
-
-        // Chip de prioridad para la tarjeta (el personal lo ve siempre; el solicitante no)
-        function nexusPrioridadChipHtml(valor) {
-            const v = nexusNormalizarPrioridad(valor);
-            const p = NEXUS_PRIORIDADES.find(function (x) { return x.v === v; });
-            if (!p) return '';
-            return '<div class="card-prio-chip' + (v === 'MÁXIMA' ? ' prio-maxima' : '') + '" style="--pc:' + p.c + ';"><i class="fas ' + p.i + '"></i> Prioridad: ' + p.t + '</div>';
-        }
-        window.nexusPrioridadChipHtml = nexusPrioridadChipHtml;
 
         function nexusPrioridadSelectorHtml(actual) {
             const sel = nexusNormalizarPrioridad(actual);
